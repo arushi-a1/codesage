@@ -49,6 +49,7 @@ async def review_pull_request(
         async for event in stream_chat_response(
             collection_name=repo.qdrant_collection_name,
             local_path=repo.local_path,
+            repo_name=repo.full_name,
             mode="pr_review",
             history=[],
             user_message=user_message,

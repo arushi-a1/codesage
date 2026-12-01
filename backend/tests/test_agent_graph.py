@@ -68,4 +68,5 @@ async def test_agent_tool_loop_is_bounded():
         await run_agent_context_gathering(tool_ctx, mode="chat", history=[], user_message="explore")
 
     assert client.chat.completions.create.await_count == MAX_TOOL_ITERATIONS
-    assert len(tool_ctx.calls) == MAX_TOOL_ITERATIONS - 1
+    # Tools requested on the final allowed step still run (no extra LLM call).
+    assert len(tool_ctx.calls) == MAX_TOOL_ITERATIONS

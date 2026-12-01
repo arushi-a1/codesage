@@ -21,9 +21,18 @@ class Settings(BaseSettings):
 
     # --- OpenAI ---
     openai_api_key: str = ""
+    # Optional: point at any OpenAI-compatible API (e.g. Gemini's
+    # https://generativelanguage.googleapis.com/v1beta/openai/). Empty = OpenAI.
+    openai_base_url: str = ""
     openai_chat_model: str = "gpt-4.1"
+    # Optional cheaper model for the agent's tool-calling loop (several calls
+    # per question). Empty = use openai_chat_model for everything.
+    openai_agent_model: str = ""
     openai_embedding_model: str = "text-embedding-3-small"
     openai_embedding_dim: int = 1536
+    # Chunks per embeddings request. Lower it for providers with small
+    # tokens-per-minute quotas (Gemini free tier: 30k TPM -> use 16).
+    embedding_batch_size: int = 64
 
     # --- GitHub ---
     github_token: str = ""

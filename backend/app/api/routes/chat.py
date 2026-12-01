@@ -96,6 +96,7 @@ async def send_message(
         async for event in stream_chat_response(
             collection_name=repo.qdrant_collection_name,
             local_path=repo.local_path,
+            repo_name=repo.full_name,
             mode=session.mode,
             history=history,
             user_message=payload.content,

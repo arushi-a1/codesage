@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
+import ReactMarkdown from "react-markdown";
 import {
   api,
   ChatMessage,
@@ -146,7 +147,13 @@ export default function RepoChatPage() {
       <div className="chat-messages">
         {messages.map((m, i) => (
           <div key={i} className={`chat-message ${m.role}`}>
-            {m.content || (m.streaming ? "…" : "")}
+            {m.role === "assistant" && m.content ? (
+              <div className="markdown">
+                <ReactMarkdown>{m.content}</ReactMarkdown>
+              </div>
+            ) : (
+              m.content || (m.streaming ? "…" : "")
+            )}
             {m.citations.length > 0 && (
               <div className="citations">
                 {m.citations.map((c, ci) => (
