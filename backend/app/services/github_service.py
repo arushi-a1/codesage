@@ -67,11 +67,23 @@ def iter_source_files(local_path: str, max_file_size_kb: int):
         "build", "target", ".next", "vendor", "coverage", ".mypy_cache",
         ".pytest_cache", "site-packages",
     }
+    # Machine-generated files add lots of tokens and no useful context.
+    ignored_files = {
+        "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "poetry.lock",
+        "uv.lock", "Pipfile.lock", "Cargo.lock", "composer.lock", "go.sum",
+        "Gemfile.lock",
+    }
+    ignored_suffixes = (
+        ".min.js", ".min.css", ".map", ".svg", ".png", ".jpg", ".jpeg",
+        ".gif", ".ico", ".pdf", ".woff", ".woff2", ".ttf", ".zip", ".gz",
+    )
     root = Path(local_path)
     for path in root.rglob("*"):
         if not path.is_file():
             continue
         if any(part in ignored_dirs for part in path.parts):
+            continue
+        if path.name in ignored_files or path.name.lower().endswith(ignored_suffixes):
             continue
         try:
             if path.stat().st_size > max_file_size_kb * 1024:

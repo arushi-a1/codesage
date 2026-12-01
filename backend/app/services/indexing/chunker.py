@@ -191,14 +191,15 @@ def _chunk_by_lines(path: str, source: str, language: str) -> List[CodeChunk]:
         if not window:
             break
         text = "\n".join(window)
-        if text.strip():
+        # Long-line files (minified/generated) can make a 60-line window huge.
+        for part in _split_large_text(text, MAX_CHUNK_CHARS) if text.strip() else []:
             chunks.append(
                 CodeChunk(
                     path=path,
                     language=language,
                     start_line=i + 1,
                     end_line=min(i + FALLBACK_WINDOW_LINES, len(lines)),
-                    text=text,
+                    text=part,
                     symbol=None,
                     kind="block",
                 )
