@@ -93,13 +93,11 @@ class RepoToolContext:
         target = self._safe_path(path)
         if not target.is_file():
             return f"ERROR: {path} not found"
-        text = target.read_text(encoding="utf-8", errors="ignore")
-        if start_line is None and end_line is None:
-            return text
-        lines = text.splitlines()
+        lines = target.read_text(encoding="utf-8", errors="ignore").splitlines()
         start = max((start_line or 1) - 1, 0)
         end = end_line or len(lines)
-        return "\n".join(lines[start:end])
+        # Line-numbered so the model can cite exact ranges.
+        return "\n".join(f"{i:>5}| {line}" for i, line in enumerate(lines[start:end], start + 1))
 
     def list_directory(self, path: str = "") -> List[str]:
         target = self._safe_path(path)

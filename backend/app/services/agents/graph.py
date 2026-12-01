@@ -93,7 +93,7 @@ async def build_agent_step(tool_ctx: RepoToolContext):
             openai_messages.append(_to_openai_message(m))
 
         response = await client.chat.completions.create(
-            model=settings.openai_chat_model,
+            model=settings.openai_agent_model or settings.openai_chat_model,
             messages=openai_messages,
             tools=_tools_openai_format(),
             tool_choice="auto",
@@ -105,14 +105,10 @@ async def build_agent_step(tool_ctx: RepoToolContext):
             "content": choice.content or "",
         }
         if choice.tool_calls:
-            new_message["tool_calls"] = [
-                {
-                    "id": tc.id,
-                    "type": "function",
-                    "function": {"name": tc.function.name, "arguments": tc.function.arguments},
-                }
-                for tc in choice.tool_calls
-            ]
+            # Keep each tool call exactly as returned (id/type/function plus any
+            # provider extras). Gemini, for example, attaches a thought_signature
+            # under `extra_content` and rejects the next turn without it.
+            new_message["tool_calls"] = [_tool_call_to_dict(tc) for tc in choice.tool_calls]
         return {
             "messages": [new_message],
             "mode": state["mode"],
@@ -120,6 +116,19 @@ async def build_agent_step(tool_ctx: RepoToolContext):
         }
 
     return agent_step
+
+
+def _tool_call_to_dict(tc) -> dict:
+    call = {
+        "id": tc.id,
+        "type": "function",
+        "function": {"name": tc.function.name, "arguments": tc.function.arguments},
+    }
+    # Carry over provider-specific extras the SDK model kept (e.g. Gemini's
+    # `extra_content.google.thought_signature`).
+    extras = getattr(tc, "model_extra", None) or {}
+    call.update({k: v for k, v in extras.items() if v is not None})
+    return call
 
 
 def _to_openai_message(m: dict) -> dict:
@@ -151,7 +160,7 @@ def build_tool_step(tool_ctx: RepoToolContext):
                 {
                     "role": "tool",
                     "tool_call_id": call["id"],
-                    "content": json.dumps(result)[:8000],
+                    "content": _format_tool_result(result),
                 }
             )
         return {"messages": results, "mode": state["mode"], "iterations": state["iterations"]}
@@ -159,12 +168,28 @@ def build_tool_step(tool_ctx: RepoToolContext):
     return tool_step
 
 
+MAX_TOOL_RESULT_CHARS = 12_000
+
+
+def _format_tool_result(result) -> str:
+    # Plain text (e.g. file contents) goes through as-is; JSON-encoding it
+    # would turn newlines/quotes into escapes the model can't quote verbatim.
+    text = result if isinstance(result, str) else json.dumps(result, indent=1)
+    if len(text) > MAX_TOOL_RESULT_CHARS:
+        text = text[:MAX_TOOL_RESULT_CHARS] + "\n... [truncated]"
+    return text
+
+
 def _should_continue(state: AgentState) -> str:
+    # Always run tools the model asked for, even on the last allowed step:
+    # their results still reach the final answer at no extra LLM cost.
     last = state["messages"][-1]
     has_tool_calls = isinstance(last, dict) and bool(last.get("tool_calls"))
-    if has_tool_calls and state["iterations"] < MAX_TOOL_ITERATIONS:
-        return "tools"
-    return END
+    return "tools" if has_tool_calls else END
+
+
+def _after_tools(state: AgentState) -> str:
+    return "agent" if state["iterations"] < MAX_TOOL_ITERATIONS else END
 
 
 async def build_graph(tool_ctx: RepoToolContext):
@@ -176,7 +201,7 @@ async def build_graph(tool_ctx: RepoToolContext):
     graph.add_node("tools", tool_step)
     graph.set_entry_point("agent")
     graph.add_conditional_edges("agent", _should_continue, {"tools": "tools", END: END})
-    graph.add_edge("tools", "agent")
+    graph.add_conditional_edges("tools", _after_tools, {"agent": "agent", END: END})
     return graph.compile()
 
 

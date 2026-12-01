@@ -15,7 +15,10 @@ from __future__ import annotations
 import json
 from typing import AsyncGenerator, List, Optional
 
+from pathlib import Path
+
 from app.core.config import get_settings
+from app.services.github_service import iter_source_files
 from app.services.agents.graph import MODE_SYSTEM_PROMPTS, run_agent_context_gathering
 from app.services.agents.tools import RepoToolContext
 from app.services.indexing.embedder import get_openai_client
@@ -30,11 +33,21 @@ async def stream_chat_response(
     mode: str,
     history: List[dict],
     user_message: str,
+    repo_name: Optional[str] = None,
 ) -> AsyncGenerator[dict, None]:
     """Yields SSE-ready event dicts: {"type": "citations"|"token"|"done"|"error", ...}."""
     try:
         seed_chunks = await retrieve(collection_name, user_message, top_k=6)
-        seed_context = format_context(seed_chunks)
+        # Ground the model in real source rather than isolated snippets: expand
+        # the top hits into line-numbered file excerpts, and show the repo's
+        # layout. Both are free (no LLM calls) and sharply cut hallucination.
+        seed_context = "\n\n".join(
+            part for part in (
+                f"Repository: {repo_name}" if repo_name else "",
+                _file_tree(local_path),
+                _expanded_source(local_path, seed_chunks) or format_context(seed_chunks),
+            ) if part
+        )
         citations = citations_from_chunks(seed_chunks)
 
         yield {"type": "citations", "citations": citations}
@@ -52,17 +65,34 @@ async def stream_chat_response(
 
         client = get_openai_client()
         system_prompt = MODE_SYSTEM_PROMPTS.get(mode, MODE_SYSTEM_PROMPTS["chat"])
-        final_messages = [{"role": "system", "content": system_prompt}] + _sanitize(agent_messages)
-        final_messages.append(
+        # Everything the agent gathered (seed context + tool results) goes into
+        # the final user turn, next to the question. Models ground far better
+        # on context there than on mid-conversation system messages (measured
+        # on Gemini: invented code lines went from most to none). The agent's
+        # own intermediate drafts are dropped; the final call writes afresh.
+        gathered = "\n\n".join(
+            m["content"] for m in _sanitize(agent_messages)
+            if m["role"] == "system" and m["content"]
+        )
+        prior_turns = [
+            {"role": m["role"], "content": m.get("content") or ""}
+            for m in history if m.get("role") in ("user", "assistant")
+        ]
+        final_messages = [{"role": "system", "content": system_prompt}] + prior_turns + [
             {
-                "role": "system",
+                "role": "user",
                 "content": (
-                    "Now write the final answer for the user in clear prose/markdown. "
-                    "Cite file paths and line ranges inline like `path/to/file.py:12-40` "
-                    "when referring to specific code."
+                    f"Context gathered from the repository:\n\n{gathered}\n\n---\n\n"
+                    f"Question: {user_message}\n\n"
+                    "Answer in clear prose/markdown. Cite file paths and line ranges "
+                    "inline like `path/to/file.py:12-40`. Ground every claim in the "
+                    "context above: only quote code that appears there verbatim, "
+                    "using the line numbers shown (but leave the `123|` prefixes out of "
+                    "code blocks). If something you would need was "
+                    "not shown, say so instead of guessing."
                 ),
             }
-        )
+        ]
 
         stream = await client.chat.completions.create(
             model=settings.openai_chat_model,
@@ -79,6 +109,59 @@ async def stream_chat_response(
 
     except Exception as exc:  # noqa: BLE001
         yield {"type": "error", "message": str(exc)}
+
+
+MAX_TREE_ENTRIES = 150
+MAX_EXPANDED_CHARS = 20_000
+WHOLE_FILE_MAX_CHARS = 6_000
+EXCERPT_PADDING_LINES = 30
+
+
+def _file_tree(local_path: str) -> str:
+    try:
+        paths = sorted(rel for rel, _ in iter_source_files(local_path, settings.max_file_size_kb))
+    except OSError:
+        return ""
+    if not paths:
+        return ""
+    shown = paths[:MAX_TREE_ENTRIES]
+    more = f"\n... and {len(paths) - len(shown)} more files" if len(paths) > len(shown) else ""
+    return "Repository files:\n" + "\n".join(shown) + more
+
+
+def _numbered(lines: List[str], first_line: int) -> str:
+    return "\n".join(f"{first_line + i:>5}| {line}" for i, line in enumerate(lines))
+
+
+def _expanded_source(local_path: str, chunks) -> str:
+    """Line-numbered source for the files behind the top retrieval hits:
+    whole files when small, otherwise a padded window around each hit."""
+    base = Path(local_path).resolve()
+    blocks, used, seen = [], 0, set()
+    for c in chunks:
+        key = (c.path, c.start_line)
+        if key in seen:
+            continue
+        seen.add(key)
+        target = (base / c.path).resolve()
+        if base not in target.parents or not target.is_file():
+            continue
+        text = target.read_text(encoding="utf-8", errors="ignore")
+        lines = text.splitlines()
+        if len(text) <= WHOLE_FILE_MAX_CHARS:
+            if (c.path, "whole") in seen:
+                continue
+            seen.add((c.path, "whole"))
+            start, end = 1, len(lines)
+        else:
+            start = max(c.start_line - EXCERPT_PADDING_LINES, 1)
+            end = min(c.end_line + EXCERPT_PADDING_LINES, len(lines))
+        block = f"# {c.path} (lines {start}-{end})\n```\n{_numbered(lines[start - 1:end], start)}\n```"
+        if used + len(block) > MAX_EXPANDED_CHARS:
+            break
+        blocks.append(block)
+        used += len(block)
+    return ("Relevant source (line-numbered):\n\n" + "\n\n".join(blocks)) if blocks else ""
 
 
 def _sanitize(messages: List[dict]) -> List[dict]:
