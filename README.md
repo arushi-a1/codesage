@@ -7,6 +7,18 @@ codebase, explain architecture, find bugs, suggest refactors, generate code
 changes, and review pull requests — all backed by a LangGraph agent with
 real tools (search, read file, propose diff).
 
+## Demo
+
+<!-- VIDEO: drag docs/screenshots/codesage-demo.webm into this README in GitHub's web editor and replace this line with the link it generates -->
+
+Asking a question about an indexed repo ([pallets/itsdangerous](https://github.com/pallets/itsdangerous)). The answer cites real files and line ranges:
+
+![CodeSage chat answer with code citations](docs/screenshots/codesage-chat.png)
+
+| Architecture overview | Imported repositories |
+|---|---|
+| ![Architecture mode](docs/screenshots/codesage-architecture.png) | ![Repository list](docs/screenshots/codesage-repos.png) |
+
 ## Stack
 
 | Layer         | Technology                                   |
