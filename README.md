@@ -9,7 +9,7 @@ real tools (search, read file, propose diff).
 
 ## Demo
 
-<!-- VIDEO: drag docs/screenshots/codesage-demo.webm into this README in GitHub's web editor and replace this line with the link it generates -->
+[codesage-demo.webm](https://github.com/user-attachments/assets/0e98605c-f5e4-410b-80b9-98ee8cb7802b)
 
 Asking a question about an indexed repo ([pallets/itsdangerous](https://github.com/pallets/itsdangerous)). The answer cites real files and line ranges:
 
