@@ -87,3 +87,58 @@ def test_unparsable_source_falls_back_gracefully():
     # produces a (partial) tree, and worst case we fall back to line windows.
     chunks = chunk_source("broken.py", "def f(:\n    pass\n" * 3)
     assert isinstance(chunks, list)
+
+
+CLASS_SOURCE = '''\
+class Account:
+    """A bank account."""
+
+    rate = 0.02
+
+    def deposit(self, amount):
+        self.balance += amount
+
+    limit = 500
+
+    def withdraw(self, amount):
+        if amount > self.limit:
+            raise ValueError("over limit")
+        self.balance -= amount
+'''
+
+
+def test_class_methods_become_their_own_chunks():
+    chunks = chunk_source("account.py", CLASS_SOURCE)
+    by_symbol = {c.symbol: c for c in chunks if c.kind == "definition"}
+    assert set(by_symbol) == {"deposit", "withdraw"}
+    withdraw = by_symbol["withdraw"]
+    assert (withdraw.start_line, withdraw.end_line) == (11, 14)
+    assert "deposit" not in withdraw.text
+
+
+def test_class_header_keeps_lines_no_method_covers():
+    chunks = chunk_source("account.py", CLASS_SOURCE)
+    header = next(c for c in chunks if c.kind == "class_header")
+    assert header.symbol == "Account"
+    assert "class Account:" in header.text
+    assert "rate = 0.02" in header.text
+    assert "limit = 500" in header.text  # attribute between two methods
+    assert "def " not in header.text
+
+
+def test_javascript_class_methods_become_their_own_chunks():
+    chunks = chunk_source("widget.js", JS_SOURCE)
+    render = next(c for c in chunks if c.symbol == "render")
+    assert render.kind == "definition"
+    assert "render()" in render.text
+
+
+def test_oversized_definition_parts_get_their_own_line_ranges():
+    body = "\n".join(f"    x{i} = {i}  # padding padding padding padding" for i in range(400))
+    source = f"def big():\n{body}\n"
+    parts = [c for c in chunk_source("big.py", source) if c.symbol == "big"]
+    assert len(parts) > 1
+    assert parts[0].start_line == 1
+    for prev, nxt in zip(parts, parts[1:]):
+        assert nxt.start_line == prev.end_line + 1
+    assert parts[-1].end_line == 401
